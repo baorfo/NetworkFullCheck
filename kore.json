@@ -1,0 +1,17 @@
+{
+  "id": "kore-net-diag",
+  "name": "Kore Net Diag",
+  "version": "1.0.0",
+  "author": "Combo2X",
+  "description": "Diagnóstico de rede no Kore: teste de velocidade (Cloudflare), scan de proxies locais e detecção de vazamentos (IP, WebRTC, DNS, IPv6 e headers).",
+  "category": "utilities",
+  "entry_js": "index.js",
+  "entry_css": "style.css",
+  "permissions": [
+    "ui.inject",
+    "ui.network",
+    "storage.read"
+  ],
+  "repo": "https://github.com/baorfo/NetworkFullCheck",
+  "branch": "main"
+}
