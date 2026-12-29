@@ -1,7 +1,7 @@
 {
   "id": "kore-net-diag",
   "name": "Kore Net Diag",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Psyko",
   "description": "Diagnóstico de rede no Kore: teste de velocidade (Cloudflare), scan de proxies locais e detecção de vazamentos (IP, WebRTC, DNS, IPv6 e headers).",
   "category": "utilities",

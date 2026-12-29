@@ -5,7 +5,7 @@
   "use strict";
 
   var DATA = /*__SERVICES__*/ {"version":1,"note":"Endpoints medidos nesta máquina em 2026-12-29 com CORS aberto (ACAO=*). Editar aqui e rodar `node src/build.mjs` embute os dados em index.js.","speed":{"down":"https://speed.cloudflare.com/__down?bytes={bytes}","up":"https://speed.cloudflare.com/__up","ping":"https://speed.cloudflare.com/__down?bytes=0","pingSamples":8,"pingTimeoutMs":6000,"downWarmupBytes":1000000,"downSizesBytes":[5000000,10000000,25000000,50000000],"downTimeoutMs":60000,"upWarmupBytes":1000000,"upSizesBytes":[2000000,5000000,10000000,25000000],"upTimeoutMs":90000},"identity":[{"id":"ipwho","label":"ipwho.is","kind":"json","url":"https://ipwho.is/"},{"id":"ipinfo","label":"ipinfo.io","kind":"json","url":"https://ipinfo.io/json"},{"id":"ipapiis","label":"ipapi.is","kind":"json","url":"https://api.ipapi.is/"},{"id":"ident","label":"ident.me","kind":"json","url":"https://ident.me/json"},{"id":"cfwww","label":"cloudflare.com/cdn-cgi/trace","kind":"trace","url":"https://www.cloudflare.com/cdn-cgi/trace"},{"id":"cf4","label":"1.1.1.1/cdn-cgi/trace (IPv4)","kind":"trace","url":"https://1.1.1.1/cdn-cgi/trace"}],"ipv4":{"label":"4.ident.me (IPv4)","url":"https://4.ident.me/json"},"ipv6":{"label":"6.ident.me (IPv6)","url":"https://6.ident.me/json"},"dns":{"label":"edns.ip-api.com","url":"https://edns.ip-api.com/json"},"headers":{"label":"httpbin.org/headers","url":"https://httpbin.org/headers"},"proxyFlags":{"label":"ip-api.com (flags proxy/hosting/mobile)","url":"http://ip-api.com/json/?fields=status,message,country,countryCode,regionName,city,isp,org,as,asname,query,proxy,hosting,mobile","note":"HTTP apenas; se o host bloquear por mixed content a seção continua sem flags."},"ipLookup":"https://ipwho.is/{ip}","webrtc":{"timeoutMs":6000,"iceServers":[{"urls":["stun:stun.l.google.com:19302","stun:stun.cloudflare.com:3478"]}]},"portProbe":{"host":"127.0.0.1","timeoutMs":1200,"concurrency":6,"ports":[{"port":1080,"proto":"SOCKS","label":"SOCKS genérico"},{"port":1081,"proto":"SOCKS","label":"SOCKS alternativo"},{"port":10808,"proto":"SOCKS","label":"v2rayN SOCKS"},{"port":10809,"proto":"HTTP","label":"v2rayN HTTP"},{"port":10810,"proto":"mixed","label":"v2rayN mixed"},{"port":3128,"proto":"HTTP","label":"Squid / proxy HTTP"},{"port":3129,"proto":"HTTP","label":"proxy HTTP alternativo"},{"port":7890,"proto":"HTTP","label":"Clash HTTP/mixed"},{"port":7891,"proto":"SOCKS","label":"Clash SOCKS"},{"port":7892,"proto":"HTTP","label":"Clash"},{"port":7893,"proto":"mixed","label":"Clash"},{"port":7895,"proto":"mixed","label":"Clash"},{"port":7897,"proto":"mixed","label":"Clash Verge"},{"port":8000,"proto":"HTTP","label":"HTTP alternativo"},{"port":8080,"proto":"HTTP","label":"proxy HTTP comum"},{"port":8081,"proto":"HTTP","label":"proxy HTTP alternativo"},{"port":8118,"proto":"HTTP","label":"Privoxy"},{"port":8119,"proto":"HTTP","label":"Privoxy alternativo"},{"port":8888,"proto":"HTTP","label":"proxy HTTP comum"},{"port":8889,"proto":"HTTP","label":"proxy HTTP alternativo"},{"port":9000,"proto":"HTTP","label":"HTTP alternativo"},{"port":9050,"proto":"SOCKS","label":"Tor SOCKS"},{"port":9090,"proto":"HTTP","label":"HTTP alternativo"},{"port":9150,"proto":"SOCKS","label":"Tor Browser SOCKS"}]}};
-  var VERSION = "1.0.0";
+  var VERSION = "1.1.0";
   var PLUGIN_ID = "kore-net-diag";
   var sdk = typeof kore !== "undefined" ? kore : (typeof window !== "undefined" ? window.KorePlugins : null);
   if (!sdk || typeof sdk.registerPanel !== "function") return;
@@ -1430,16 +1430,17 @@
     notify("Kore Net Diag: diagnóstico completo concluído");
   }
 
-  function mount(container) {
+  function mount(container, opts) {
     if (!container || typeof document === "undefined") return function () {};
     if (model.view && typeof model.view.cleanup === "function") {
       try { model.view.cleanup(); } catch (e) {}
     }
     var view = {
-      mounted: true, ctx: makeCtx(),
+      mounted: true, ctx: makeCtx(), container: container,
       refs: { speed: {}, proxy: {}, leak: {}, tabs: {}, panels: {} },
       portSig: "", flagSig: "", leakSig: ""
     };
+    opts = opts || {};
 
     var root = el("div", "knd knd-root");
     root.id = "knd-root";
@@ -1459,6 +1460,15 @@
       runAll(model.view.ctx);
     });
     headActions.appendChild(runAllBtn);
+    if (opts.overlay) {
+      var closeBtn = el("button", "knd-btn knd-btn-sm knd-close", "Fechar");
+      closeBtn.type = "button";
+      closeBtn.setAttribute("aria-label", "Fechar diagnóstico de rede");
+      closeBtn.addEventListener("click", function () {
+        if (typeof opts.onClose === "function") opts.onClose();
+      });
+      headActions.appendChild(closeBtn);
+    }
     head.appendChild(headActions);
     root.appendChild(head);
     view.refs.runAll = runAllBtn;
@@ -1534,4 +1544,277 @@
     badge: "rede",
     render: mount
   });
+
+  // ---------------------------------------------------------------------------
+  // Botão flutuante de overlay, ancorado ao lado do composer do chat do Kore.
+  // DOM próprio em document.body: não depende de slots internos do renderer.
+  // ---------------------------------------------------------------------------
+
+  var FAB_ID = "knd-fab";
+  var OVERLAY_ID = "knd-overlay";
+  var overlayState = {
+    fab: null, el: null, panel: null, prevContainer: null,
+    onKey: null, onResize: null, ro: null, timer: 0,
+    domReady: null, prevFocus: null
+  };
+
+  function findComposerRect() {
+    if (typeof document === "undefined" || !document.querySelectorAll) return null;
+    var list = document.querySelectorAll('[data-component="composer"]');
+    var best = null;
+    var vw = (typeof window !== "undefined" && window.innerWidth) || 0;
+    var vh = (typeof window !== "undefined" && window.innerHeight) || 0;
+    for (var i = 0; i < list.length; i++) {
+      var node = list[i];
+      if (!node.getClientRects || node.getClientRects().length === 0) continue;
+      var cs = (typeof getComputedStyle === "function") ? getComputedStyle(node) : null;
+      if (cs && (cs.display === "none" || cs.visibility === "hidden")) continue;
+      var r = node.getBoundingClientRect();
+      if (!r || r.width < 160 || r.height < 24) continue;
+      if (r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw) continue;
+      if (!best || r.bottom > best.bottom || (r.bottom === best.bottom && r.width > best.width)) {
+        best = { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+      }
+    }
+    return best;
+  }
+
+  function placeFab() {
+    var fab = overlayState.fab;
+    if (!fab || typeof window === "undefined") return;
+    var r = findComposerRect();
+    var vw = window.innerWidth || 0;
+    var vh = window.innerHeight || 0;
+    var bw = fab.offsetWidth || 96;
+    var bh = fab.offsetHeight || 32;
+    var margin = 12;
+    var gap = 10;
+    if (r && r.width > 0 && vw > 0) {
+      // Ao lado direito do composer, alinhado ao rodapé; sobe acima dele quando falta espaço.
+      var left = r.right + gap;
+      var top = Math.min(vh - bh - margin, Math.max(margin, r.bottom - bh - 8));
+      if (left + bw > vw - margin) {
+        left = Math.min(vw - bw - margin, Math.max(margin, r.right - bw - 12));
+        top = Math.max(margin, r.top - bh - 8);
+      }
+      fab.style.left = Math.round(left) + "px";
+      fab.style.top = Math.round(top) + "px";
+      fab.style.right = "auto";
+      fab.style.bottom = "auto";
+      fab.setAttribute("data-knd-anchor", "composer");
+      return;
+    }
+    // Sem composer visível (outras telas): canto inferior direito, acima do widget do hub.
+    fab.style.left = "auto";
+    fab.style.top = "auto";
+    fab.style.right = "20px";
+    fab.style.bottom = "112px";
+    fab.setAttribute("data-knd-anchor", "corner");
+  }
+
+  function buildFab() {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = FAB_ID;
+    btn.className = "knd-fab";
+    btn.title = "Kore Net Diag - diagnóstico de rede (velocidade, proxies, vazamentos)";
+    btn.setAttribute("aria-label", "Abrir Kore Net Diag: diagnóstico de rede");
+    btn.setAttribute("aria-haspopup", "dialog");
+    btn.setAttribute("aria-expanded", "false");
+    btn.innerHTML =
+      '<span class="knd-fab-dot" aria-hidden="true"></span>' +
+      '<svg class="knd-fab-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
+      '<path d="M1.5 8h2.8l2-4.5 3.2 9 2.2-4.5h2.8"/></svg>' +
+      '<span class="knd-fab-label">Rede</span>';
+    btn.addEventListener("click", function () {
+      if (overlayState.el) closeOverlay(); else openOverlay();
+    });
+    return btn;
+  }
+
+  function overlayFocusables() {
+    var panel = overlayState.panel;
+    if (!panel) return [];
+    var nodes = panel.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+    var out = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var r = nodes[i].getBoundingClientRect ? nodes[i].getBoundingClientRect() : null;
+      if (r && r.width > 0 && r.height > 0) out.push(nodes[i]);
+    }
+    return out;
+  }
+
+  function openOverlay() {
+    if (typeof document === "undefined" || overlayState.el) return;
+    var prev = null;
+    if (model.view && model.view.container && model.view.container.isConnected) prev = model.view.container;
+
+    var ov = document.createElement("div");
+    ov.id = OVERLAY_ID;
+    ov.className = "knd-ov";
+
+    var backdrop = document.createElement("div");
+    backdrop.className = "knd-ov-backdrop";
+    backdrop.addEventListener("click", function () { closeOverlay(); });
+    ov.appendChild(backdrop);
+
+    var panel = document.createElement("div");
+    panel.className = "knd-ov-panel";
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-modal", "true");
+    panel.setAttribute("aria-label", "Kore Net Diag - diagnóstico de rede");
+    panel.tabIndex = -1;
+
+    var body = document.createElement("div");
+    body.className = "knd-ov-body";
+    body.id = "knd-ov-body";
+    panel.appendChild(body);
+    ov.appendChild(panel);
+
+    overlayState.el = ov;
+    overlayState.panel = panel;
+    overlayState.prevContainer = prev;
+    overlayState.prevFocus = (typeof document.activeElement !== "undefined") ? document.activeElement : null;
+    document.body.appendChild(ov);
+    if (overlayState.fab) overlayState.fab.setAttribute("aria-expanded", "true");
+
+    mount(body, { overlay: true, onClose: closeOverlay });
+
+    overlayState.onKey = function (ev) {
+      if (!overlayState.el) return;
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeOverlay();
+        return;
+      }
+      if (ev.key !== "Tab") return;
+      var vis = overlayFocusables();
+      if (!vis.length) { ev.preventDefault(); return; }
+      var first = vis[0], last = vis[vis.length - 1];
+      var active = document.activeElement;
+      var inside = active && overlayState.panel && overlayState.panel.contains(active);
+      if (ev.shiftKey) {
+        if (active === first || !inside) { ev.preventDefault(); last.focus(); }
+      } else if (active === last || !inside) {
+        ev.preventDefault(); first.focus();
+      }
+    };
+    document.addEventListener("keydown", overlayState.onKey, true);
+
+    var closeBtn = body.querySelector(".knd-close");
+    if (closeBtn && typeof closeBtn.focus === "function") {
+      try { closeBtn.focus({ preventScroll: true }); } catch (e) { try { closeBtn.focus(); } catch (e2) {} }
+    } else if (typeof panel.focus === "function") {
+      try { panel.focus({ preventScroll: true }); } catch (e3) {}
+    }
+  }
+
+  function closeOverlay() {
+    if (!overlayState.el) return;
+    var prev = overlayState.prevContainer;
+    var prevFocus = overlayState.prevFocus;
+    if (overlayState.onKey) {
+      try { document.removeEventListener("keydown", overlayState.onKey, true); } catch (e) {}
+      overlayState.onKey = null;
+    }
+    if (model.view && typeof model.view.cleanup === "function") {
+      try { model.view.cleanup(); } catch (e) {}
+    }
+    if (overlayState.el.parentNode) overlayState.el.parentNode.removeChild(overlayState.el);
+    overlayState.el = null;
+    overlayState.panel = null;
+    overlayState.prevContainer = null;
+    overlayState.prevFocus = null;
+    if (overlayState.fab) overlayState.fab.setAttribute("aria-expanded", "false");
+    if (prev && prev.isConnected) {
+      // O mount do overlay descartou a view anterior; o container do hub ainda tem o root antigo.
+      while (prev.firstChild) prev.removeChild(prev.firstChild);
+      mount(prev);
+    }
+    var fab = overlayState.fab;
+    if (prevFocus && prevFocus.isConnected && typeof prevFocus.focus === "function") {
+      try { prevFocus.focus({ preventScroll: true }); } catch (e3) { try { prevFocus.focus(); } catch (e4) {} }
+    } else if (fab && typeof fab.focus === "function") {
+      try { fab.focus({ preventScroll: true }); } catch (e5) {}
+    }
+  }
+
+  function teardownOverlayUi() {
+    if (overlayState.timer) { clearInterval(overlayState.timer); overlayState.timer = 0; }
+    if (overlayState.ro) { try { overlayState.ro.disconnect(); } catch (e) {} overlayState.ro = null; }
+    if (overlayState.onResize && typeof window !== "undefined") {
+      try { window.removeEventListener("resize", overlayState.onResize); } catch (e) {}
+    }
+    overlayState.onResize = null;
+    if (overlayState.domReady && typeof document !== "undefined") {
+      try { document.removeEventListener("DOMContentLoaded", overlayState.domReady); } catch (e) {}
+    }
+    overlayState.domReady = null;
+    if (overlayState.el) {
+      if (overlayState.onKey) {
+        try { document.removeEventListener("keydown", overlayState.onKey, true); } catch (e) {}
+      }
+      overlayState.onKey = null;
+      if (model.view && typeof model.view.cleanup === "function") {
+        try { model.view.cleanup(); } catch (e) {}
+      }
+      if (overlayState.el.parentNode) overlayState.el.parentNode.removeChild(overlayState.el);
+      overlayState.el = null;
+      overlayState.panel = null;
+      overlayState.prevContainer = null;
+      overlayState.prevFocus = null;
+    }
+    if (overlayState.fab && overlayState.fab.parentNode) overlayState.fab.parentNode.removeChild(overlayState.fab);
+    overlayState.fab = null;
+    if (typeof window !== "undefined" && window.__kndDiagCleanup === teardownOverlayUi) window.__kndDiagCleanup = null;
+  }
+
+  function initOverlayUi() {
+    if (typeof document === "undefined" || !document.body) return;
+    // Limpa resíduos de uma avaliação anterior do bundle (reload do plugin sem cleanup do host).
+    if (typeof window !== "undefined" && typeof window.__kndDiagCleanup === "function") {
+      try { window.__kndDiagCleanup(); } catch (e) {}
+    }
+    var staleFab = document.getElementById(FAB_ID);
+    if (staleFab && staleFab.parentNode) staleFab.parentNode.removeChild(staleFab);
+    var staleOv = document.getElementById(OVERLAY_ID);
+    if (staleOv && staleOv.parentNode) staleOv.parentNode.removeChild(staleOv);
+
+    var fab = buildFab();
+    overlayState.fab = fab;
+    document.body.appendChild(fab);
+    placeFab();
+
+    overlayState.onResize = function () { placeFab(); };
+    window.addEventListener("resize", overlayState.onResize);
+
+    if (typeof ResizeObserver === "function") {
+      var ro = new ResizeObserver(function () { placeFab(); });
+      try { ro.observe(document.body); } catch (e) {}
+      overlayState.ro = ro;
+    }
+    // Reancora quando o composer remonta (troca de sessão/rota) sem observer na árvore inteira do chat.
+    overlayState.timer = setInterval(placeFab, 900);
+
+    if (typeof window !== "undefined") window.__kndDiagCleanup = teardownOverlayUi;
+    try {
+      if (sdk && typeof sdk.registerCleanup === "function") sdk.registerCleanup(teardownOverlayUi);
+      if (typeof window !== "undefined" && window.Kore && window.Kore !== sdk && typeof window.Kore.registerCleanup === "function") {
+        window.Kore.registerCleanup(teardownOverlayUi);
+      }
+    } catch (e) {}
+  }
+
+  if (typeof document !== "undefined") {
+    if (document.body) {
+      initOverlayUi();
+    } else {
+      overlayState.domReady = function () {
+        overlayState.domReady = null;
+        initOverlayUi();
+      };
+      document.addEventListener("DOMContentLoaded", overlayState.domReady);
+    }
+  }
 })();
