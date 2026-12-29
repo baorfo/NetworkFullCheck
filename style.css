@@ -427,6 +427,56 @@
   padding: 6px 2px;
 }
 
+/* Bloco de remediação por alerta/atenção: possíveis correções + o que fazer. */
+.knd-fix {
+  margin-top: 7px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--knd-warn) 38%, var(--knd-line));
+  background: color-mix(in srgb, var(--knd-warn) 7%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  min-width: 0;
+}
+
+.knd-fix[data-state="bad"] {
+  border-color: color-mix(in srgb, var(--knd-bad) 45%, var(--knd-line));
+  background: color-mix(in srgb, var(--knd-bad) 8%, transparent);
+}
+
+.knd-fix-plan {
+  margin-top: 2px;
+  border-color: color-mix(in srgb, var(--knd-accent) 42%, var(--knd-line));
+  background: color-mix(in srgb, var(--knd-accent) 7%, transparent);
+}
+
+.knd-fix-head {
+  font-weight: 700;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--knd-muted);
+}
+
+.knd-fix-list,
+.knd-fix-steps {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--knd-text);
+  overflow-wrap: anywhere;
+}
+
+.knd-fix-list li::marker,
+.knd-fix-steps li::marker {
+  color: var(--knd-muted);
+}
+
 .knd-foot {
   display: flex;
   align-items: center;

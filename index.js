@@ -159,7 +159,7 @@
       status: "idle", error: "",
       checks: [], identity: [], ipv4: null, ipv6: null,
       webrtc: null, dns: null, headers: null, headerHits: [],
-      updatedAt: null
+      memory: null, updatedAt: null
     };
   }
 
@@ -169,6 +169,7 @@
     proxy: emptyProxy(),
     leak: emptyLeak(),
     lastRun: readLastRun(),
+    lastMemory: null,
     view: null
   };
   if (["speed", "proxy", "leak"].indexOf(model.tab) < 0) model.tab = "speed";
@@ -276,22 +277,24 @@
     ctx.ctl.add(ctl);
     var timer = setTimeout(function () { try { ctl.abort(); } catch (e) {} }, timeoutMs || 60000);
     var t0 = now();
+    var reader = null;
     try {
       var res = await fetch(url, { signal: ctl.signal, cache: "no-store" });
       if (!res.ok) throw new Error("HTTP " + res.status);
       var lengthHeader = Number(res.headers.get("content-length")) || 0;
       var bytes = 0;
       if (res.body && typeof res.body.getReader === "function") {
-        var reader = res.body.getReader();
+        reader = res.body.getReader();
         for (;;) {
           var step = await reader.read();
-          if (step.done) break;
+          if (step.done) { reader.releaseLock && reader.releaseLock(); reader = null; break; }
           if (step.value) bytes += step.value.byteLength || 0;
           if (onProgress) onProgress(bytes, lengthHeader);
         }
       } else {
         var buf = await res.arrayBuffer();
         bytes = buf.byteLength;
+        buf = null;
         if (onProgress) onProgress(bytes, bytes);
       }
       var sec = Math.max((now() - t0) / 1000, 0.0001);
@@ -299,6 +302,12 @@
       return { bytes: bytes, seconds: sec, mbps: (bytes * 8 / sec) / 1e6 };
     } finally {
       clearTimeout(timer);
+      // Stream interrompido (timeout/abort/erro): cancela o reader para soltar o buffer retido no renderer.
+      if (reader) {
+        try { reader.cancel(); } catch (e) {}
+        try { reader.releaseLock && reader.releaseLock(); } catch (e) {}
+        reader = null;
+      }
       ctx.ctl.delete(ctl);
     }
   }
@@ -312,8 +321,9 @@
     // Preenchimento determinístico evita qualquer otimização de compressão intermediária.
     for (var i = 0; i < bytes; i += 4096) payload[i] = (i / 4096) & 0xff;
     var t0 = now();
+    var res = null;
     try {
-      var res = await fetch(url, {
+      res = await fetch(url, {
         method: "POST",
         body: payload,
         headers: { "content-type": "application/octet-stream" },
@@ -326,6 +336,12 @@
       return { bytes: bytes, seconds: sec, mbps: (bytes * 8 / sec) / 1e6 };
     } finally {
       clearTimeout(timer);
+      // Erro/abort antes de consumir a resposta: cancela o body e solta o buffer de até 25 MB.
+      if (res && res.body && !res.bodyUsed) {
+        try { res.body.cancel(); } catch (e) {}
+      }
+      payload = null;
+      res = null;
       ctx.ctl.delete(ctl);
     }
   }
@@ -617,7 +633,15 @@
         done = true;
         clearTimeout(timer);
         if (entry) ctx.ctl.delete(entry);
-        try { pc.onicecandidate = null; pc.close(); } catch (e) {}
+        // Solta o PeerConnection e todos os handlers para não reter sockets ICE nem closures.
+        try {
+          pc.onicecandidate = null;
+          pc.ondatachannel = null;
+          pc.oniceconnectionstatechange = null;
+          pc.onconnectionstatechange = null;
+          pc.close();
+        } catch (e) {}
+        pc = null;
         var list = Object.keys(found).map(function (k) { return found[k]; });
         var publics = [];
         list.forEach(function (c) {
@@ -633,6 +657,7 @@
       try {
         pc.createDataChannel("knd");
         pc.createOffer().then(function (offer) {
+          if (done || !pc) return null;
           return pc.setLocalDescription(offer);
         }).catch(function () { finish(); });
       } catch (e) {
@@ -666,6 +691,20 @@
     if (!geo) return "";
     var idx = String(geo).indexOf(" - ");
     return idx > 0 ? String(geo).slice(0, idx).trim() : String(geo).trim();
+  }
+
+  function readMemory() {
+    try {
+      var pm = (typeof performance !== "undefined") ? performance.memory : null;
+      if (!pm || typeof pm.usedJSHeapSize !== "number" || !isFinite(pm.usedJSHeapSize)) return null;
+      return {
+        used: pm.usedJSHeapSize,
+        total: typeof pm.totalJSHeapSize === "number" ? pm.totalJSHeapSize : 0,
+        limit: typeof pm.jsHeapSizeLimit === "number" ? pm.jsHeapSizeLimit : 0
+      };
+    } catch (e) {
+      return null;
+    }
   }
 
   async function measureLeak(ctx) {
@@ -707,6 +746,13 @@
       l.proxyFlagsError = results[5] && results[5].__error ? results[5].__error : "";
       l.webrtc = results[6];
       l.headerHits = scanHeaders(l.headers);
+      var memPrev = model.lastMemory;
+      var memNow = readMemory();
+      if (memNow) model.lastMemory = memNow;
+      l.memory = memNow ? {
+        used: memNow.used, total: memNow.total, limit: memNow.limit,
+        prev: memPrev ? memPrev.used : null
+      } : null;
       l.updatedAt = Date.now();
       l.checks = buildLeakChecks(l);
       l.status = "done";
@@ -855,7 +901,174 @@
       checks.push({ id: "flags", title: "Flags de proxy (ip-api.com)", state: "info", summary: "indisponível", detail: l.proxyFlagsError || "Consulta HTTP bloqueada ou sem resposta." });
     }
 
+    // 9. Memória JS do renderer (performance.memory no Chromium/Electron)
+    if (!l.memory) {
+      checks.push({
+        id: "memory", title: "Memória JS do renderer", state: "info",
+        summary: "não medida",
+        detail: "performance.memory indisponível neste host; sem leitura de heap."
+      });
+    } else {
+      var mm = l.memory;
+      var pct = mm.limit > 0 ? mm.used / mm.limit : 0;
+      var delta = mm.prev != null ? mm.used - mm.prev : null;
+      var memState = "ok";
+      if (pct >= 0.85 || mm.used >= 1024 * 1024 * 1024 || (delta != null && delta >= 200 * 1000 * 1000)) memState = "bad";
+      else if (pct >= 0.7 || mm.used >= 512 * 1000 * 1000 || (delta != null && delta >= 64 * 1000 * 1000)) memState = "warn";
+      var memSummary = fmtMB(mm.used) + (mm.limit > 0 ? " de " + fmtMB(mm.limit) + " (" + Math.round(pct * 100) + "%)" : "");
+      if (delta != null) memSummary += " · variação " + (delta >= 0 ? "+" : "-") + fmtMB(Math.abs(delta));
+      var memDetail = memState === "ok"
+        ? "Heap JS do renderer dentro do esperado; cada nova verificação compara com a leitura anterior."
+        : "Possível vazamento de memória no renderer: uso acima de 70% do limite, acima de 512 MB ou crescimento de 64 MB ou mais desde a verificação anterior (listeners, streams ou buffers de upload/download retidos).";
+      checks.push({ id: "memory", title: "Memória JS do renderer", state: memState, summary: memSummary, detail: memDetail });
+    }
+
     return checks;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Remediação: possíveis correções e o que fazer para cada alerta/atenção.
+  // ---------------------------------------------------------------------------
+  function remediationFor(check, l) {
+    if (!check || (check.state !== "bad" && check.state !== "warn")) return null;
+    var id = check.id;
+    if (id === "ipv4" || id === "ipv6") {
+      var fam = id === "ipv4" ? "IPv4" : "IPv6";
+      if (check.state === "warn") {
+        return {
+          fixes: [
+            "Nenhum serviço retornou " + fam + ": confirme se a placa/rede tem " + fam + " ativo e se firewall ou DNS não está bloqueando as consultas.",
+            "Redes somente IPv6 (NAT64/DNS64) ou somente IPv4 deixam esta família sem resposta; use uma conexão com a família desejada para completar o diagnóstico."
+          ],
+          steps: [
+            "Teste abrir um site que force " + fam + " fora do Kore.",
+            "Ative " + fam + " na interface de rede ou troque de rede e rode \"Verificar vazamentos\" novamente."
+          ]
+        };
+      }
+      return id === "ipv4" ? {
+        fixes: [
+          "Desative extensões, proxy por aplicativo ou PAC que mudem a rota por domínio: todas as consultas precisam sair pelo mesmo caminho.",
+          "Se usa VPN/proxy, desligue o split tunneling (modo túnel completo) ou inclua ipwho.is, ipinfo.io, ipapi.is, ident.me, cloudflare.com e 1.1.1.1 na mesma regra de roteamento.",
+          "Configure o mesmo proxy no sistema inteiro (HTTP_PROXY/HTTPS_PROXY e proxy do Chromium) e desligue proxies de aplicativos diferentes.",
+          "Compare com VPN/proxy desligado para separar roteamento do provedor (CGNAT) de vazamento do túnel."
+        ],
+        steps: [
+          "Feche abas/processos que usem VPN ou proxy diferente e limpe o cache DNS (ipconfig /flushdns).",
+          "Ative o modo túnel completo (ou remova a regra split-tunnel) e clique em \"Verificar vazamentos\".",
+          "Se a divergência continuar, compare o IP de cada serviço em \"IP público por serviço\" e corrija a regra do serviço isolado."
+        ]
+      } : {
+        fixes: [
+          "Se a VPN/proxy cobre só IPv4, o IPv6 escapa fora do túnel: desative IPv6 na placa enquanto usa a VPN ou use um túnel dual-stack real.",
+          "Remova extensões/PAC que tratem IPv6 de forma diferente do IPv4 e garanta que o exit node tenha IPv6 próprio.",
+          "Reveja rotas IPv6 (netsh interface ipv6 show route) e políticas do cliente VPN para bloquear ou tunelar todo o IPv6."
+        ],
+        steps: [
+          "Veja os IPv6 divergentes em \"IP público por serviço\".",
+          "Ative o bloqueio de IPv6 na VPN (ou desative IPv6 na placa) e repita a verificação.",
+          "Se precisa de IPv6, configure o túnel dual-stack no mesmo servidor de saída do IPv4."
+        ]
+      };
+    }
+    if (id === "ipv4-origin" || id === "ipv6-origin") {
+      var fam2 = id === "ipv4-origin" ? "IPv4 (4.ident.me)" : "IPv6 (6.ident.me)";
+      return {
+        fixes: [
+          "Só a origem " + fam2 + " viu outro IP: revise PAC, proxy ou arquivo hosts que trate ident.me de forma diferente dos demais serviços.",
+          "Se usa VPN/proxy, inclua ident.me na mesma regra de roteamento dos outros domínios de teste.",
+          "Desative proxies por aplicativo que atuem só em parte dos domínios e limpe o cache DNS."
+        ],
+        steps: [
+          "Compare o IP de " + fam2 + " com os demais em \"IP público por serviço\".",
+          "Remova a regra específica de ident.me no PAC, proxy ou hosts.",
+          "Limpe o cache DNS (ipconfig /flushdns) e repita \"Verificar vazamentos\"."
+        ]
+      };
+    }
+    if (id === "webrtc") {
+      return {
+        fixes: [
+          "Desative o WebRTC/STUN fora do proxy: no Chromium/Electron use --force-webrtc-ip-handling-policy=disable_non_proxied_udp (ou a política WebRtcIPHandlingPolicy equivalente).",
+          "Bloqueie UDP 3478/3479 e 5349 no firewall (STUN/TURN) ou force o tráfego ICE pelo túnel da VPN.",
+          "Feche apps de voz/vídeo (Discord, Teams, Zoom, navegador) que abrem conexões ICE fora do proxy/VPN.",
+          "Se precisa de WebRTC, use VPN com túnel UDP completo ou force relay via TURN atrás do proxy."
+        ],
+        steps: [
+          "Anote o IP público do WebRTC (diferente do IP HTTP mostrado em \"WebRTC públicos\").",
+          "Feche apps de chamada e aplique a política disable_non_proxied_udp ou o bloqueio de UDP no firewall.",
+          "Clique em \"Verificar vazamentos\" e confirme que o WebRTC não expõe IP público distinto do HTTP."
+        ]
+      };
+    }
+    if (id === "dns") {
+      var dnsGeo = l && l.dns && l.dns.geo ? l.dns.geo : "outro país";
+      return {
+        fixes: [
+          "Aponte o DNS do sistema/túnel para o mesmo país do IP de saída (ex.: DNS da VPN ou 1.1.1.1/8.8.8.8 do país do exit node) em vez do resolvedor atual (" + dnsGeo + ").",
+          "Ative proteção contra vazamento de DNS (túnel DNS/DNS leak protection) no cliente VPN e desative DNS over HTTPS de outro país.",
+          "Desative extensões ou apps que troquem o resolvedor por baixo do sistema e limpe o cache após a troca."
+        ],
+        steps: [
+          "Veja o resolvedor e o país na linha \"Resolvedor DNS\".",
+          "Troque o DNS na placa/túnel e aplique ipconfig /flushdns.",
+          "Recarregue o Kore e rode \"Verificar vazamentos\" de novo."
+        ]
+      };
+    }
+    if (id === "headers") {
+      return {
+        fixes: [
+          "Headers Via, X-Forwarded-For, Forwarded, X-Real-IP e similares indicam proxy reverso no caminho: remova o proxy transparente ou a extensão que os injeta.",
+          "Se usa proxy local (v2rayN, Clash, Privoxy, Squid), configure-o para não encaminhar headers de cliente ou conecte direto.",
+          "Em rede corporativa/ISP com proxy obrigatório não há correção local: trate como informativo e use uma VPN de ponta a ponta que termine depois do proxy."
+        ],
+        steps: [
+          "Identifique os headers listados em \"Headers HTTP\" e em \"Detalhes técnicos\".",
+          "Desligue o proxy/extensão ou ajuste a configuração e rode \"Verificar vazamentos\".",
+          "Se os headers persistirem sem proxy local, confirme com o administrador da rede."
+        ]
+      };
+    }
+    if (id === "flags") {
+      return {
+        fixes: [
+          "Se usa VPN/proxy, o ip-api.com está marcando o exit node como proxy/hosting: troque de servidor/exit node ou use uma saída residencial.",
+          "Se não usa proxy e aparece hosting=true, pode ser CGNAT ou faixa de datacenter do provedor: confirme ISP e ASN em \"IP público e flags\".",
+          "Se proxy=true sem VPN ativa, verifique extensões agressivas, PAC e o proxy do sistema (netsh winhttp show proxy)."
+        ],
+        steps: [
+          "Compare as flags proxy/hosting/mobile com o cenário atual (VPN ligada ou desligada).",
+          "Troque o servidor da VPN ou desligue o proxy e repita a verificação.",
+          "Se persistir sem proxy, confirme com o provedor se o IP é compartilhado/hospedado."
+        ]
+      };
+    }
+    if (id === "memory") {
+      return {
+        fixes: [
+          "Feche o overlay/painel (botão Fechar ou Esc): o plugin aborta requisições em andamento, cancela o reader do stream e solta o buffer de upload.",
+          "Recarregue a janela do Kore (Ctrl+R ou a ação de reload do host) para zerar o heap do renderer quando o uso passar de 70% do limite.",
+          "Evite disparar vários testes de velocidade em sequência: cada upload aloca um buffer temporário de até 25 MB no renderer.",
+          "Desative outros plugins/extensões pesados; se o heap continuar crescendo sem uso, colete Memory > Take snapshot no DevTools do Kore e anexe ao relato."
+        ],
+        steps: [
+          "Feche o overlay (Fechar ou Esc) e aguarde o encerramento das requisições.",
+          "Recarregue o Kore (Ctrl+R) e repita \"Verificar vazamentos\".",
+          "Compare \"Memória JS\" em \"Detalhes técnicos\"; se o crescimento continuar sem o plugin em uso, desative-o e recarregue para isolar a origem."
+        ]
+      };
+    }
+    return {
+      fixes: [
+        "Reveja o item em " + (check.state === "bad" ? "alerta" : "atenção") + " e confirme a causa em \"Detalhes técnicos\".",
+        "Repita a verificação com VPN/proxy desligado para isolar o caminho de rede."
+      ],
+      steps: [
+        "Corrija o item indicado e limpe o cache DNS (ipconfig /flushdns).",
+        "Clique em \"Verificar vazamentos\" novamente."
+      ]
+    };
   }
 
   function notify(message) {
@@ -1097,9 +1310,40 @@
       ? "Foram encontrados indícios de vazamento — veja as linhas em alerta."
       : (warn > 0 ? "Há pontos de atenção; nenhum alerta crítico." : "Nenhum indício de vazamento nas verificações disponíveis.");
     container.appendChild(el("div", "knd-note", conclusion));
+
+    var issues = l.checks.filter(function (c) { return c.state === "bad" || c.state === "warn"; });
+    if (issues.length > 0) {
+      var plan = el("div", "knd-fix knd-fix-plan");
+      plan.appendChild(el("div", "knd-fix-head", "Possíveis correções e o que fazer"));
+      var planList = el("ol", "knd-fix-steps");
+      issues.forEach(function (c) {
+        var rem = remediationFor(c, l);
+        if (!rem || !rem.steps.length) return;
+        planList.appendChild(el("li", "", c.title + " (" + (c.state === "bad" ? "alerta" : "atenção") + "): " + rem.steps[0]));
+      });
+      plan.appendChild(planList);
+      plan.appendChild(el("div", "knd-note", "Cada linha em atenção/alerta na lista de verificações traz as possíveis correções e todos os passos."));
+      container.appendChild(plan);
+    }
   }
 
-  function renderChecks(container, checks) {
+  function buildRemediationBlock(check, l) {
+    var rem = remediationFor(check, l);
+    if (!rem) return null;
+    var box = el("div", "knd-fix");
+    box.setAttribute("data-state", check.state);
+    box.appendChild(el("div", "knd-fix-head", "Possíveis correções"));
+    var ul = el("ul", "knd-fix-list");
+    rem.fixes.forEach(function (f) { ul.appendChild(el("li", "", f)); });
+    box.appendChild(ul);
+    box.appendChild(el("div", "knd-fix-head", "O que fazer"));
+    var ol = el("ol", "knd-fix-steps");
+    rem.steps.forEach(function (s) { ol.appendChild(el("li", "", s)); });
+    box.appendChild(ol);
+    return box;
+  }
+
+  function renderChecks(container, checks, l) {
     container.textContent = "";
     if (!checks || checks.length === 0) return;
     var stateText = { ok: "ok", warn: "atenção", bad: "alerta", info: "info" };
@@ -1111,6 +1355,8 @@
       var detail = el("div", "knd-row-detail", full);
       detail.title = full;
       main.appendChild(detail);
+      var fix = buildRemediationBlock(check, l || {});
+      if (fix) main.appendChild(fix);
       row.appendChild(main);
       row.appendChild(pill(stateText[check.state] || check.state, check.state));
       container.appendChild(row);
@@ -1165,6 +1411,16 @@
       add("WebRTC", "indisponível" + (l.webrtc && l.webrtc.error ? " — " + l.webrtc.error : ""));
     }
     add("Headers suspeitos", l.headers ? (l.headerHits.length ? l.headerHits.map(function (h) { return h.name + ": " + h.value; }).join(" · ") : "nenhum") : "não lidos" + (l.headerError ? " — " + l.headerError : ""));
+    if (l.memory) {
+      var memText = fmtMB(l.memory.used) + (l.memory.limit > 0 ? " de " + fmtMB(l.memory.limit) + " (" + Math.round((l.memory.used / l.memory.limit) * 100) + "%)" : "");
+      if (l.memory.prev != null) {
+        var d = l.memory.used - l.memory.prev;
+        memText += " · variação " + (d >= 0 ? "+" : "-") + fmtMB(Math.abs(d));
+      }
+      add("Memória JS", memText);
+    } else {
+      add("Memória JS", "performance.memory indisponível");
+    }
     add("Atualizado", l.updatedAt ? fmtClock(l.updatedAt) : "—");
     container.appendChild(dl);
   }
@@ -1186,7 +1442,7 @@
     if (view.leakSig !== sig) {
       view.leakSig = sig;
       renderVerdict(r.verdict, l);
-      renderChecks(r.checks, l.checks);
+      renderChecks(r.checks, l.checks, l);
       renderIdentity(r.identity, l.identity);
       renderLeakDetails(r.details, l);
     }
@@ -1441,6 +1697,12 @@
       portSig: "", flagSig: "", leakSig: ""
     };
     opts = opts || {};
+
+    // Container reaproveitado (remonte do hub): descarta root antigo antes de criar o novo.
+    if (container.querySelector) {
+      var staleRoot = container.querySelector("#knd-root");
+      if (staleRoot && staleRoot.parentNode) staleRoot.parentNode.removeChild(staleRoot);
+    }
 
     var root = el("div", "knd knd-root");
     root.id = "knd-root";
@@ -1751,20 +2013,18 @@
       try { document.removeEventListener("DOMContentLoaded", overlayState.domReady); } catch (e) {}
     }
     overlayState.domReady = null;
-    if (overlayState.el) {
-      if (overlayState.onKey) {
-        try { document.removeEventListener("keydown", overlayState.onKey, true); } catch (e) {}
-      }
+    if (overlayState.onKey) {
+      try { document.removeEventListener("keydown", overlayState.onKey, true); } catch (e) {}
       overlayState.onKey = null;
-      if (model.view && typeof model.view.cleanup === "function") {
-        try { model.view.cleanup(); } catch (e) {}
-      }
-      if (overlayState.el.parentNode) overlayState.el.parentNode.removeChild(overlayState.el);
-      overlayState.el = null;
-      overlayState.panel = null;
-      overlayState.prevContainer = null;
-      overlayState.prevFocus = null;
     }
+    if (model.view && typeof model.view.cleanup === "function") {
+      try { model.view.cleanup(); } catch (e) {}
+    }
+    if (overlayState.el && overlayState.el.parentNode) overlayState.el.parentNode.removeChild(overlayState.el);
+    overlayState.el = null;
+    overlayState.panel = null;
+    overlayState.prevContainer = null;
+    overlayState.prevFocus = null;
     if (overlayState.fab && overlayState.fab.parentNode) overlayState.fab.parentNode.removeChild(overlayState.fab);
     overlayState.fab = null;
     if (typeof window !== "undefined" && window.__kndDiagCleanup === teardownOverlayUi) window.__kndDiagCleanup = null;

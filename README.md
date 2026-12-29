@@ -6,7 +6,8 @@ Plugin de diagnóstico de rede para o Kore: teste de velocidade, verificação d
 
 - **Velocidade**: latência/jitter (8 amostras em `speed.cloudflare.com/__down?bytes=0`), download e upload adaptativos com tamanho escolhido a partir de uma amostra inicial (1 MB) e medição oficial em MB/s e Mbps. Download usa `GET /__down?bytes=N`; upload usa `POST /__up` com `application/octet-stream`.
 - **Proxies abertos**: sonda as portas locais mais comuns de proxy em `127.0.0.1` (SOCKS, HTTP, mixed — v2rayN, Clash, Privoxy, Tor, Squid e outras) via `fetch` `no-cors` com timeout curto, e consulta flags de `proxy`, `hosting` e `mobile` do IP público (`ip-api.com`).
-- **Vazamentos**: compara o IP público entre 6 serviços (`ipwho.is`, `ipinfo.io`, `ipapi.is`, `ident.me`, `cloudflare.com/cdn-cgi/trace`, `1.1.1.1/cdn-cgi/trace`); testa IPv4 vs IPv6 (`4.ident.me`, `6.ident.me`); coleta candidatos ICE de WebRTC via STUN (`stun.l.google.com:19302`, `stun.cloudflare.com:3478`) e sinaliza se o IP público do WebRTC diverge do IP HTTP; consulta o resolvedor DNS via `edns.ip-api.com`; inspeciona headers de `httpbin.org/headers` em busca de `Via`, `X-Forwarded-For`, `Forwarded`, `X-Real-Ip`, `Proxy-Connection` e afins.
+- **Vazamentos**: compara o IP público entre 6 serviços (`ipwho.is`, `ipinfo.io`, `ipapi.is`, `ident.me`, `cloudflare.com/cdn-cgi/trace`, `1.1.1.1/cdn-cgi/trace`); testa IPv4 vs IPv6 (`4.ident.me`, `6.ident.me`); coleta candidatos ICE de WebRTC via STUN (`stun.l.google.com:19302`, `stun.cloudflare.com:3478`) e sinaliza se o IP público do WebRTC diverge do IP HTTP; consulta o resolvedor DNS via `edns.ip-api.com`; inspeciona headers de `httpbin.org/headers` em busca de `Via`, `X-Forwarded-For`, `Forwarded`, `X-Real-Ip`, `Proxy-Connection` e afins; mede o heap JS do renderer (`performance.memory`) e alerta em caso de vazamento de memória.
+- **Possíveis correções e o que fazer**: cada linha em `atenção` ou `alerta` traz um bloco com as possíveis causas/correções e um passo a passo numerado; o veredito mostra um plano consolidado com o primeiro passo de cada alerta.
 - **Botão flutuante de overlay**: um botão `Rede` fica ancorado ao lado do composer do chat (acompanha o retângulo de `[data-component="composer"]` via `ResizeObserver`/`resize` e cai no canto inferior direito quando não há composer visível). O clique abre o diagnóstico num overlay modal sobre a conversa, sem sair do chat; fecha por `Fechar`, `Esc` ou clique no fundo. O painel também continua registrado no hub (`kore.registerPanel`).
 
 ## Estrutura
@@ -53,7 +54,21 @@ O instalador é idempotente: arquivos com mesmo SHA-256 são reportados como `in
 
 - **Velocidade**: Mbps = megabits por segundo (1 Mbps = 1.000.000 bits/s). O tamanho oficial do teste é escolhido pelo throughput do warmup; progresso e tamanho aparecem na linha de status.
 - **Proxies**: `aberto (HTTP)` = a porta respondeu a uma requisição HTTP opaca; `sem resposta` = a conexão ficou pendurada até o timeout (comum em SOCKS puro ou porta filtrada — o renderer não fala SOCKS diretamente); `fechado` = recusa/erro rápido. As flags de proxy vêm do `ip-api.com` (HTTP); se o host bloquear por mixed content a seção continua e mostra o motivo.
-- **Vazamentos**: cada linha traz um selo (`ok`, `atenção`, `alerta`). A linha WebRTC compara o IP público dos candidatos ICE com o IP HTTP; candidatos mDNS (`*.local`) e faixas privadas são ignorados. DNS mostra o resolvedor que respondeu e alerta se estiver em país diferente do IP do cliente. Headers lista qualquer indício de proxy reverso/encaminhamento.
+- **Vazamentos**: cada linha traz um selo (`ok`, `atenção`, `alerta`, `info`). A linha WebRTC compara o IP público dos candidatos ICE com o IP HTTP; candidatos mDNS (`*.local`) e faixas privadas são ignorados. DNS mostra o resolvedor que respondeu e alerta se estiver em país diferente do IP do cliente. Headers lista qualquer indício de proxy reverso/encaminhamento. Memória JS compara `usedJSHeapSize` com `jsHeapSizeLimit` e com a leitura anterior: alerta acima de 70% do limite, acima de 512 MB ou crescimento de 64 MB entre verificações.
+- **Correções**: linhas `atenção`/`alerta` exibem "Possíveis correções" (causas e ajustes) e "O que fazer" (passos numerados). A seção de remediação cobre IPv4/IPv6 (divergência e origem `ident.me`), WebRTC, DNS, headers de proxy, flags de rota e vazamento de memória do renderer.
+
+## Como resolver os alertas
+
+| Alerta | Possíveis correções | O que fazer |
+| --- | --- | --- |
+| IPv4 divergente | Desligar extensões/PAC/proxy por aplicativo e split tunneling; usar o mesmo proxy no sistema inteiro. | `ipconfig /flushdns`, ativar túnel completo e rodar `Verificar vazamentos` de novo. |
+| IPv6 divergente | Bloquear IPv6 na VPN/placa ou usar túnel dual-stack; alinhar regras IPv6 às do IPv4. | Ver os IPv6 divergentes, desativar IPv6 na placa ou ativar bloqueio na VPN e repetir. |
+| Origem `4.ident.me`/`6.ident.me` difere | Remover regra específica de `ident.me` em PAC/proxy/hosts. | Comparar IPs em `IP público por serviço`, limpar DNS e repetir. |
+| WebRTC expõe IP real | `--force-webrtc-ip-handling-policy=disable_non_proxied_udp` (ou política equivalente), bloquear UDP 3478/3479 e 5349, fechar apps de voz/vídeo. | Anotar o IP do WebRTC, aplicar a política/bloqueio e confirmar que não sobra IP público distinto do HTTP. |
+| DNS em outro país | Apontar o DNS para o mesmo país do exit node (DNS da VPN ou 1.1.1.1/8.8.8.8 local), ativar DNS leak protection. | Trocar o DNS na placa/túnel, `ipconfig /flushdns`, recarregar o Kore e repetir. |
+| Headers de proxy | Remover proxy transparente/extensão que injeta `Via`/`X-Forwarded-For`; ajustar proxy local para não repassar headers. | Identificar os headers em `Detalhes técnicos`, desligar o proxy e repetir; em rede corporativa, tratar como informativo. |
+| Flags `proxy`/`hosting` | Trocar o exit node/servidor da VPN por saída residencial; sem proxy, confirmar CGNAT/ASN. | Comparar as flags com VPN ligada/desligada, trocar servidor e repetir. |
+| Vazamento de memória (renderer) | O plugin aborta requisições, cancela o reader do stream e solta o buffer de upload (até 25 MB) ao fechar/destruir o overlay; evitar testes de velocidade em sequência; desativar plugins pesados. | Fechar o overlay (`Fechar`/`Esc`), recarregar o Kore (`Ctrl+R`), repetir a verificação e comparar `Memória JS` em `Detalhes técnicos`; se o heap continuar crescendo sem uso, coletar heap snapshot no DevTools e isolar o plugin. |
 
 ## Limitações conhecidas
 
