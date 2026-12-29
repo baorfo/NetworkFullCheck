@@ -4,8 +4,8 @@
 (function () {
   "use strict";
 
-  var DATA = /*__SERVICES__*/ {"version":1,"note":"Endpoints medidos nesta máquina em 2026-12-29 com CORS aberto (ACAO=*). Editar aqui e rodar `node src/build.mjs` embute os dados em index.js.","speed":{"down":"https://speed.cloudflare.com/__down?bytes={bytes}","up":"https://speed.cloudflare.com/__up","ping":"https://speed.cloudflare.com/__down?bytes=0","pingSamples":8,"pingTimeoutMs":6000,"downWarmupBytes":1000000,"downSizesBytes":[5000000,10000000,25000000,50000000],"downTimeoutMs":60000,"upWarmupBytes":1000000,"upSizesBytes":[2000000,5000000,10000000,25000000],"upTimeoutMs":90000},"identity":[{"id":"ipwho","label":"ipwho.is","kind":"json","url":"https://ipwho.is/"},{"id":"ipinfo","label":"ipinfo.io","kind":"json","url":"https://ipinfo.io/json"},{"id":"ipapiis","label":"ipapi.is","kind":"json","url":"https://api.ipapi.is/"},{"id":"ident","label":"ident.me","kind":"json","url":"https://ident.me/json"},{"id":"cfwww","label":"cloudflare.com/cdn-cgi/trace","kind":"trace","url":"https://www.cloudflare.com/cdn-cgi/trace"},{"id":"cf4","label":"1.1.1.1/cdn-cgi/trace (IPv4)","kind":"trace","url":"https://1.1.1.1/cdn-cgi/trace"}],"ipv4":{"label":"4.ident.me (IPv4)","url":"https://4.ident.me/json"},"ipv6":{"label":"6.ident.me (IPv6)","url":"https://6.ident.me/json"},"dns":{"label":"edns.ip-api.com","url":"https://edns.ip-api.com/json"},"headers":{"label":"httpbin.org/headers","url":"https://httpbin.org/headers"},"proxyFlags":{"label":"ip-api.com (flags proxy/hosting/mobile)","url":"http://ip-api.com/json/?fields=status,message,country,countryCode,regionName,city,isp,org,as,asname,query,proxy,hosting,mobile","note":"HTTP apenas; se o host bloquear por mixed content a seção continua sem flags."},"ipLookup":"https://ipwho.is/{ip}","webrtc":{"timeoutMs":6000,"iceServers":[{"urls":["stun:stun.l.google.com:19302","stun:stun.cloudflare.com:3478"]}]},"portProbe":{"host":"127.0.0.1","timeoutMs":1200,"concurrency":6,"ports":[{"port":1080,"proto":"SOCKS","label":"SOCKS genérico"},{"port":1081,"proto":"SOCKS","label":"SOCKS alternativo"},{"port":10808,"proto":"SOCKS","label":"v2rayN SOCKS"},{"port":10809,"proto":"HTTP","label":"v2rayN HTTP"},{"port":10810,"proto":"mixed","label":"v2rayN mixed"},{"port":3128,"proto":"HTTP","label":"Squid / proxy HTTP"},{"port":3129,"proto":"HTTP","label":"proxy HTTP alternativo"},{"port":7890,"proto":"HTTP","label":"Clash HTTP/mixed"},{"port":7891,"proto":"SOCKS","label":"Clash SOCKS"},{"port":7892,"proto":"HTTP","label":"Clash"},{"port":7893,"proto":"mixed","label":"Clash"},{"port":7895,"proto":"mixed","label":"Clash"},{"port":7897,"proto":"mixed","label":"Clash Verge"},{"port":8000,"proto":"HTTP","label":"HTTP alternativo"},{"port":8080,"proto":"HTTP","label":"proxy HTTP comum"},{"port":8081,"proto":"HTTP","label":"proxy HTTP alternativo"},{"port":8118,"proto":"HTTP","label":"Privoxy"},{"port":8119,"proto":"HTTP","label":"Privoxy alternativo"},{"port":8888,"proto":"HTTP","label":"proxy HTTP comum"},{"port":8889,"proto":"HTTP","label":"proxy HTTP alternativo"},{"port":9000,"proto":"HTTP","label":"HTTP alternativo"},{"port":9050,"proto":"SOCKS","label":"Tor SOCKS"},{"port":9090,"proto":"HTTP","label":"HTTP alternativo"},{"port":9150,"proto":"SOCKS","label":"Tor Browser SOCKS"}]}};
-  var VERSION = "1.1.0";
+  var DATA = /*__SERVICES__*/ {"version":1,"note":"Endpoints medidos nesta máquina em 2026-12-29 com CORS aberto (ACAO=*). Editar aqui e rodar `node src/build.mjs` embute os dados em index.js.","speed":{"down":"https://speed.cloudflare.com/__down?bytes={bytes}","up":"https://speed.cloudflare.com/__up","ping":"https://speed.cloudflare.com/__down?bytes=0","pingSamples":8,"pingTimeoutMs":6000,"downWarmupBytes":5000000,"downSizesBytes":[5000000,10000000,25000000,50000000],"downTimeoutMs":60000,"upWarmupBytes":2000000,"upSizesBytes":[2000000,5000000,10000000,25000000],"upTimeoutMs":90000},"identity":[{"id":"ipwho","label":"ipwho.is","kind":"json","url":"https://ipwho.is/"},{"id":"ipinfo","label":"ipinfo.io","kind":"json","url":"https://ipinfo.io/json"},{"id":"ipapiis","label":"ipapi.is","kind":"json","url":"https://api.ipapi.is/"},{"id":"ident","label":"ident.me","kind":"json","url":"https://ident.me/json"},{"id":"cfwww","label":"cloudflare.com/cdn-cgi/trace","kind":"trace","url":"https://www.cloudflare.com/cdn-cgi/trace"},{"id":"cf4","label":"1.1.1.1/cdn-cgi/trace (IPv4)","kind":"trace","url":"https://1.1.1.1/cdn-cgi/trace"}],"ipv4":{"label":"4.ident.me (IPv4)","url":"https://4.ident.me/json"},"ipv6":{"label":"6.ident.me (IPv6)","url":"https://6.ident.me/json"},"dns":{"label":"edns.ip-api.com","url":"https://edns.ip-api.com/json"},"headers":{"label":"httpbin.org/headers","url":"https://httpbin.org/headers"},"proxyFlags":{"label":"ip-api.com (flags proxy/hosting/mobile)","url":"http://ip-api.com/json/?fields=status,message,country,countryCode,regionName,city,isp,org,as,asname,query,proxy,hosting,mobile","note":"HTTP apenas; se o host bloquear por mixed content a seção continua sem flags."},"ipLookup":"https://ipwho.is/{ip}","webrtc":{"timeoutMs":6000,"iceServers":[{"urls":["stun:stun.l.google.com:19302","stun:stun.cloudflare.com:3478"]}]},"portProbe":{"host":"127.0.0.1","timeoutMs":1200,"concurrency":6,"ports":[{"port":1080,"proto":"SOCKS","label":"SOCKS genérico"},{"port":1081,"proto":"SOCKS","label":"SOCKS alternativo"},{"port":10808,"proto":"SOCKS","label":"v2rayN SOCKS"},{"port":10809,"proto":"HTTP","label":"v2rayN HTTP"},{"port":10810,"proto":"mixed","label":"v2rayN mixed"},{"port":3128,"proto":"HTTP","label":"Squid / proxy HTTP"},{"port":3129,"proto":"HTTP","label":"proxy HTTP alternativo"},{"port":7890,"proto":"HTTP","label":"Clash HTTP/mixed"},{"port":7891,"proto":"SOCKS","label":"Clash SOCKS"},{"port":7892,"proto":"HTTP","label":"Clash"},{"port":7893,"proto":"mixed","label":"Clash"},{"port":7895,"proto":"mixed","label":"Clash"},{"port":7897,"proto":"mixed","label":"Clash Verge"},{"port":8000,"proto":"HTTP","label":"HTTP alternativo"},{"port":8080,"proto":"HTTP","label":"proxy HTTP comum"},{"port":8081,"proto":"HTTP","label":"proxy HTTP alternativo"},{"port":8118,"proto":"HTTP","label":"Privoxy"},{"port":8119,"proto":"HTTP","label":"Privoxy alternativo"},{"port":8888,"proto":"HTTP","label":"proxy HTTP comum"},{"port":8889,"proto":"HTTP","label":"proxy HTTP alternativo"},{"port":9000,"proto":"HTTP","label":"HTTP alternativo"},{"port":9050,"proto":"SOCKS","label":"Tor SOCKS"},{"port":9090,"proto":"HTTP","label":"HTTP alternativo"},{"port":9150,"proto":"SOCKS","label":"Tor Browser SOCKS"}]}};
+  var VERSION = "1.1.1";
   var PLUGIN_ID = "kore-net-diag";
   var sdk = typeof kore !== "undefined" ? kore : (typeof window !== "undefined" ? window.KorePlugins : null);
   if (!sdk || typeof sdk.registerPanel !== "function") return;
@@ -214,6 +214,10 @@
     ctx.ctl.clear();
   }
 
+  function delay(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
   async function fetchText(ctx, url, timeoutMs, opts) {
     if (!ctx.alive) throw new Error("sessão encerrada");
     var ctl = new AbortController();
@@ -276,11 +280,14 @@
     var ctl = new AbortController();
     ctx.ctl.add(ctl);
     var timer = setTimeout(function () { try { ctl.abort(); } catch (e) {} }, timeoutMs || 60000);
-    var t0 = now();
+    var t0 = 0;
     var reader = null;
     try {
       var res = await fetch(url, { signal: ctl.signal, cache: "no-store" });
       if (!res.ok) throw new Error("HTTP " + res.status);
+      // O cronômetro começa depois dos headers: TTFB e handshake não entram no Mbps.
+      // Em link rápido (700 Mbps) 5 MB trafegam em ~60 ms; 2 s de TTFB jogariam o resultado para ~14 Mbps.
+      t0 = now();
       var lengthHeader = Number(res.headers.get("content-length")) || 0;
       var bytes = 0;
       if (res.body && typeof res.body.getReader === "function") {
@@ -391,13 +398,25 @@
       s.stage = "warmup-down";
       s.indeterminate = false;
       s.progress = 0;
-      s.progressText = "Amostra inicial de download (1 MB)…";
+      s.progressText = "Amostra inicial de download (" + fmtMB(cfg.downWarmupBytes) + ")…";
       hook(true);
-      var warmDown = await downloadMeasure(ctx, downUrl(cfg.downWarmupBytes), cfg.downTimeoutMs, function (got) {
+      function downWarmProgress(got) {
         s.progress = Math.min(1, got / cfg.downWarmupBytes);
         s.progressText = "Amostra inicial de download " + fmtMB(got) + " / " + fmtMB(cfg.downWarmupBytes);
         hook();
-      });
+      }
+      var warmDown = await downloadMeasure(ctx, downUrl(cfg.downWarmupBytes), cfg.downTimeoutMs, downWarmProgress);
+      // Em link rápido a amostra de 5 MB dura ~60 ms: um engasgo transitório de retransmissão a derruba.
+      // Repete uma vez e fica com a melhor amostra antes de escolher o tamanho oficial.
+      if (warmDown.mbps < 80) {
+        await delay(200);
+        if (!ctx.alive) throw new Error("sessão encerrada");
+        s.progress = 0;
+        s.progressText = "Amostra inicial de download (repetindo)…";
+        hook(true);
+        var warmDown2 = await downloadMeasure(ctx, downUrl(cfg.downWarmupBytes), cfg.downTimeoutMs, downWarmProgress);
+        if (warmDown2.mbps > warmDown.mbps) warmDown = warmDown2;
+      }
       hook(true);
 
       var downSize = pickDownSize(warmDown.mbps, cfg.downSizesBytes);
@@ -405,11 +424,22 @@
       s.progress = 0;
       s.progressText = "Baixando " + fmtMB(downSize) + "…";
       hook(true);
-      var down = await downloadMeasure(ctx, downUrl(downSize), cfg.downTimeoutMs, function (got) {
+      function downProgress(got) {
         s.progress = Math.min(1, got / downSize);
         s.progressText = "Baixando " + fmtMB(got) + " / " + fmtMB(downSize);
         hook();
-      });
+      }
+      var down = await downloadMeasure(ctx, downUrl(downSize), cfg.downTimeoutMs, downProgress);
+      // Oficial baixa (pico/retransmissão no meio da transferência, mesmo com a inicial já lenta): repete e fica com a melhor.
+      if (down.mbps < Math.max(80, warmDown.mbps * 0.6)) {
+        await delay(200);
+        if (!ctx.alive) throw new Error("sessão encerrada");
+        s.progress = 0;
+        s.progressText = "Baixando de novo (amostra " + fmtMB(downSize) + ")…";
+        hook(true);
+        var down2 = await downloadMeasure(ctx, downUrl(downSize), cfg.downTimeoutMs, downProgress);
+        if (down2.mbps > down.mbps) down = down2;
+      }
       s.down = { mbps: down.mbps, bytes: down.bytes, seconds: down.seconds, size: downSize };
       s.progress = 1;
       hook(true);
@@ -417,9 +447,17 @@
       s.stage = "warmup-up";
       s.indeterminate = true;
       s.progress = 0.5;
-      s.progressText = "Amostra inicial de upload (1 MB)…";
+      s.progressText = "Amostra inicial de upload (" + fmtMB(cfg.upWarmupBytes) + ")…";
       hook(true);
       var warmUp = await uploadMeasure(ctx, cfg.up, cfg.upWarmupBytes, cfg.upTimeoutMs);
+      if (warmUp.mbps < 20) {
+        await delay(200);
+        if (!ctx.alive) throw new Error("sessão encerrada");
+        s.progressText = "Amostra inicial de upload (repetindo)…";
+        hook(true);
+        var warmUp2 = await uploadMeasure(ctx, cfg.up, cfg.upWarmupBytes, cfg.upTimeoutMs);
+        if (warmUp2.mbps > warmUp.mbps) warmUp = warmUp2;
+      }
       hook(true);
 
       var upSize = pickUpSize(warmUp.mbps, cfg.upSizesBytes);
@@ -428,6 +466,14 @@
       s.progressText = "Enviando " + fmtMB(upSize) + "…";
       hook(true);
       var up = await uploadMeasure(ctx, cfg.up, upSize, cfg.upTimeoutMs);
+      if (up.mbps < Math.max(20, warmUp.mbps * 0.6)) {
+        await delay(200);
+        if (!ctx.alive) throw new Error("sessão encerrada");
+        s.progressText = "Enviando de novo (amostra " + fmtMB(upSize) + ")…";
+        hook(true);
+        var up2 = await uploadMeasure(ctx, cfg.up, upSize, cfg.upTimeoutMs);
+        if (up2.mbps > up.mbps) up = up2;
+      }
       s.up = { mbps: up.mbps, bytes: up.bytes, seconds: up.seconds, size: upSize };
       s.progress = 1;
       s.stage = "done";
@@ -1471,7 +1517,7 @@
     var head = el("div", "knd-card-head");
     var titleWrap = el("div", "knd-card-main");
     titleWrap.appendChild(el("div", "knd-card-title", "Teste de velocidade"));
-    titleWrap.appendChild(el("div", "knd-card-sub", "Download e upload via speed.cloudflare.com; latência por requisições de 0 byte. Tamanho oficial escolhido pela amostra inicial de 1 MB."));
+    titleWrap.appendChild(el("div", "knd-card-sub", "Download e upload via speed.cloudflare.com; latência por requisições de 0 byte. Amostra inicial de 5 MB (download) e 2 MB (upload), transferência cronometrada sem TTFB e repetida quando cai muito por engasgo da rede."));
     head.appendChild(titleWrap);
     var controls = el("div", "knd-head-actions");
     var btn = el("button", "knd-btn knd-btn-primary knd-btn-sm", "Iniciar teste");
